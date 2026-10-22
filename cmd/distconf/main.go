@@ -16,6 +16,7 @@ import (
 	"github.com/ttab/distconf/distribution"
 	"github.com/ttab/distconf/live"
 	"github.com/ttab/eleconf"
+	distributionv1 "github.com/ttab/elephant-public-api/elephant/distribution/v1"
 	"github.com/ttab/elephantine"
 	"github.com/urfave/cli/v3"
 )
@@ -292,6 +293,8 @@ func applyAction(ctx context.Context, c *cli.Command) error {
 						gen.Id, len(gen.Schemas), len(gen.Types)),
 					ReindexNeeded: reindexNeededFromRPC(
 						res.ReindexNeeded),
+					LayoutChanges: layoutChangesFromRPC(
+						res.LayoutChanges),
 				}, nil
 			})
 	case conf.Live != nil:
@@ -348,6 +351,74 @@ type applyResult struct {
 	// of the indexed content, as the registration reported them. Left
 	// out when there are none, which is the normal case.
 	ReindexNeeded []gateCoverage `json:"reindex_needed,omitempty"`
+
+	// LayoutChanges are the types whose index layout differs from the
+	// one the active index generation was built with. Left out when
+	// there are none.
+	LayoutChanges []layoutChange `json:"layout_changes,omitempty"`
+}
+
+// layoutChange is the JSON shape of one index layout difference between
+// the applied configuration and the active index generation.
+type layoutChange struct {
+	DocumentType    string `json:"document_type"`
+	Setting         string `json:"setting"`
+	Current         string `json:"current"`
+	Configured      string `json:"configured"`
+	IndexGeneration string `json:"index_generation"`
+}
+
+func layoutChangesFromRPC(
+	changes []*distributionv1.LayoutChange,
+) []layoutChange {
+	if len(changes) == 0 {
+		return nil
+	}
+
+	out := make([]layoutChange, len(changes))
+
+	for i, c := range changes {
+		out[i] = layoutChange{
+			DocumentType:    c.GetDocumentType(),
+			Setting:         c.GetSetting(),
+			Current:         c.GetCurrent(),
+			Configured:      c.GetConfigured(),
+			IndexGeneration: c.GetIndexGeneration(),
+		}
+	}
+
+	return out
+}
+
+// printLayoutChanges prints the layout report of a registration. Like the
+// re-index report it is not a failure: the generation is active, its policy
+// settings apply, and the layout waits for a new index generation.
+func printLayoutChanges(changes []layoutChange) {
+	if len(changes) == 0 {
+		return
+	}
+
+	fmt.Fprintln(os.Stdout)
+
+	warnCol := color.New(color.FgBlack, color.BgYellow)
+
+	_, _ = warnCol.Print(" Index layout changed: ")
+
+	fmt.Fprintf(os.Stdout,
+		" %d type(s) ask for a layout the active index generation"+
+			" was not built with:\n", len(changes))
+
+	for _, c := range changes {
+		fmt.Fprintf(os.Stdout,
+			"  %s: %s %s => %s (index generation %q)\n",
+			c.DocumentType, c.Setting, c.Current, c.Configured,
+			c.IndexGeneration)
+	}
+
+	fmt.Fprintln(os.Stdout,
+		"The layout of an index generation is fixed. To apply it:"+
+			" \"distconf distribution generation create\", wait for it"+
+			" to catch up, and activate it.")
 }
 
 // executePlan prints the plan diff and current state, asks for
@@ -401,6 +472,7 @@ func executePlan(
 	fmt.Fprintln(os.Stdout, result.Summary)
 
 	printReindexNeeded(result.ReindexNeeded)
+	printLayoutChanges(result.LayoutChanges)
 
 	return reportApply(c, result)
 }

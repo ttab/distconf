@@ -1409,3 +1409,119 @@ renderer "chart" {
 		t.Error("allow_insecure not decoded")
 	}
 }
+
+// TestReadConfigIndex covers the index block: it decodes, it is optional,
+// and its value grammar is checked locally. How the settings combine is
+// the service's call and is not checked here.
+func TestReadConfigIndex(t *testing.T) {
+	t.Run("decodes every setting", func(t *testing.T) {
+		dir := writeConfigDir(t, map[string]string{
+			"doc.hcl": `
+document "tt/rss-item" {
+  anchor = "first_published"
+
+  index {
+    partition       = "month"
+    archive         = "none"
+    rollup          = "never"
+    grace           = "14d"
+    recent          = "7d"
+    shards          = 2
+    archive_vectors = "on_disk"
+    retention       = "2y"
+  }
+}
+
+document "core/article" {
+  anchor = "first_published"
+}
+`,
+		})
+
+		conf, err := distribution.ReadConfigFromDirectory(dir)
+		if err != nil {
+			t.Fatalf("read config: %v", err)
+		}
+
+		want := distribution.IndexConfig{
+			Partition:      distribution.PartitionMonth,
+			Archive:        distribution.ArchiveNone,
+			Rollup:         distribution.RollupNever,
+			Grace:          "14d",
+			Recent:         "7d",
+			Shards:         2,
+			ArchiveVectors: distribution.ArchiveVectorsOnDisk,
+			Retention:      "2y",
+		}
+
+		got := conf.Documents[0].Index
+		if got == nil || *got != want {
+			t.Errorf("got the index block %+v, want %+v", got, want)
+		}
+
+		if conf.Documents[1].Index != nil {
+			t.Errorf("a type without a block decoded one: %+v",
+				conf.Documents[1].Index)
+		}
+	})
+
+	cases := map[string]struct {
+		block   string
+		errPart string
+	}{
+		"unknown partition": {
+			block:   `partition = "week"`,
+			errPart: `index partition: unknown value "week"`,
+		},
+		"unknown archive": {
+			block:   `archive = "glacier"`,
+			errPart: `index archive: unknown value "glacier"`,
+		},
+		"unknown archive vectors": {
+			block:   `archive_vectors = "binary"`,
+			errPart: `index archive_vectors: unknown value "binary"`,
+		},
+		"go duration grace": {
+			block:   `grace = "336h"`,
+			errPart: `index grace: "336h" is not a calendar length`,
+		},
+		"keyword on the wrong setting": {
+			block:   `grace = "forever"`,
+			errPart: `index grace: "forever" is not a calendar length`,
+		},
+		"unparseable retention": {
+			block:   `retention = "two years"`,
+			errPart: `index retention: "two years" is not a calendar length`,
+		},
+		"negative shards": {
+			block:   `shards = -1`,
+			errPart: "index shards: -1 is not a shard count",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := writeConfigDir(t, map[string]string{
+				"doc.hcl": `
+document "core/article" {
+  anchor = "first_published"
+
+  index {
+    ` + tc.block + `
+  }
+}
+`,
+			})
+
+			_, err := distribution.ReadConfigFromDirectory(dir)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+
+			if !strings.Contains(err.Error(), tc.errPart) {
+				t.Errorf("expected an error mentioning %q, got %v",
+					tc.errPart, err)
+			}
+		})
+	}
+}

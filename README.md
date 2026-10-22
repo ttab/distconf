@@ -61,7 +61,8 @@ schema_set "public" {
 * **`document`** blocks describe per-type configuration: a transform script
   (either inline via `transform_script` or from a file via `transform_file` —
   the two are mutually exclusive), plus the type's `bounded_collection`,
-  `variants`, `embeddings` and `anchor` settings.
+  `variants`, `embeddings` and `anchor` settings and an optional `index`
+  block.
 
   ```hcl
   document "core/article" {
@@ -86,7 +87,7 @@ schema_set "public" {
   distributed, which is immutable, so a document never moves between
   partitions; `time_expressions` partitions by dates read out of the
   document itself, for content that is *about* a date rather than published
-  on one, and everything from the current quarter onwards shares one index.
+  on one, and everything from the current partition onwards shares one index.
 
   ```hcl
   document "core/planning-item" {
@@ -109,11 +110,51 @@ schema_set "public" {
   `"2006-01-02 15:04"` kind of value. Leave it off for a date-only value:
   partitions are cut in UTC, so reading a bare date as UTC keeps it on the
   day it says, while reading it in a zone east of UTC moves it back a day —
-  and on a quarter boundary, back a whole quarter.
+  and on a partition boundary, back a whole partition.
 
   Like `embeddings`, `anchor` only shapes indexes that don't exist yet, so
   changing it for a type that is already indexed takes a new index
   generation.
+
+  An `index` block tunes how a partitioned type's search indexes are laid
+  out, tiered and kept. Every setting is optional and the defaults suit
+  editorial content — yearly partitions, the previous year kept local, a
+  90-day `tier=recent` window, one shard, kept for ever — so articles,
+  planning and events need no block. A type that behaves differently says
+  so:
+
+  ```hcl
+  document "tt/rss-item" {
+    anchor     = "first_published"
+    embeddings = true
+
+    index {
+      partition = "month"   # month, quarter or year (the default)
+      grace     = "14d"     # how long a closed partition stays local
+      archive   = "none"    # snapshot (the default) or none
+      retention = "2y"      # forever (the default) or a calendar length
+    }
+  }
+  ```
+
+  The other settings are `recent` (the `tier=recent` window, at most
+  `grace`), `rollup` (how long after a year ends its month or quarter
+  partitions are rolled into one, or `never`), `shards` and
+  `archive_vectors` (`inline` or `on_disk`). Lengths are a whole number
+  followed by `d`, `m` or `y`. A type without an anchor takes only `shards`,
+  `archive_vectors` and `retention = "forever"`. distconf checks the grammar
+  locally; the service refuses the rest at registration, naming the type and
+  the setting — a `grace` under three days, a `recent` longer than the
+  grace, a `retention` shorter than it, a `rollup` where nothing is rolled
+  up. The settings, their defaults and worked examples are in
+  [elephant-distribution's `docs/distribution-index.md` §4.6](https://github.com/ttab/elephant-distribution/blob/main/docs/distribution-index.md#46-per-type-index-settings).
+
+  **`partition` is layout, and an `apply` does not move it.** The active
+  index generation keeps the layout it was built with; `apply` reports the
+  difference (an "Index layout changed" note, and `layout_changes` under
+  `--json`), and it takes effect when a new index generation is created,
+  caught up and activated. Every other setting applies on activation. The
+  plan shows a changed block as an `index:` line.
 
   `facet` blocks declare the values the daily views —
   `Content.ListPublishedVersions` and `Content.ListPlannedVersions` — can

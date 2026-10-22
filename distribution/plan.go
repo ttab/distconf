@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -14,6 +15,7 @@ import (
 	"github.com/ttab/distconf"
 	distributionv1 "github.com/ttab/elephant-public-api/elephant/distribution/v1"
 	"github.com/ttab/elephant-public-api/elephant/distribution/v1/distributionv1connect"
+	"google.golang.org/protobuf/proto"
 )
 
 // Clients provides access to the distribution Connect API.
@@ -261,6 +263,7 @@ func planTypes(
 				TimeExpressions:   timeExpressionsToRPC(doc.TimeExpressions),
 				FacetExpressions:  facetsToRPC(doc.Facets),
 				DeliveryFields:    deliveryFieldsToRPC(doc.DeliveryFields),
+				Index:             indexToRPC(doc.Index),
 			},
 		}
 
@@ -1409,7 +1412,74 @@ func typeSettingsDiff(
 			deliveryFieldSummary(wantedDelivery)))
 	}
 
+	wantedIndex := indexToRPC(doc.Index)
+
+	if !proto.Equal(curr.GetIndex(), wantedIndex) {
+		lines = append(lines, fmt.Sprintf(
+			"index: %s => %s",
+			indexSummary(curr.GetIndex()),
+			indexSummary(wantedIndex)))
+	}
+
 	return strings.Join(lines, "\n")
+}
+
+// indexToRPC converts a type's index block into the API representation.
+// Nil for an absent block and for one that sets nothing, so that both
+// round-trip to what the service returns for a type on the defaults - an
+// empty message would be a diff on every plan.
+func indexToRPC(ix *IndexConfig) *distributionv1.TypeIndexSettings {
+	if ix == nil {
+		return nil
+	}
+
+	out := distributionv1.TypeIndexSettings{
+		Partition:      ix.Partition,
+		Archive:        ix.Archive,
+		Rollup:         ix.Rollup,
+		Grace:          ix.Grace,
+		Recent:         ix.Recent,
+		Shards:         ix.Shards,
+		ArchiveVectors: ix.ArchiveVectors,
+		Retention:      ix.Retention,
+	}
+
+	if proto.Equal(&out, &distributionv1.TypeIndexSettings{}) {
+		return nil
+	}
+
+	return &out
+}
+
+// indexSummary is how an index block reads on a plan line: the settings
+// it sets, in declaration order, or "defaults".
+func indexSummary(ix *distributionv1.TypeIndexSettings) string {
+	var parts []string
+
+	add := func(name, value string) {
+		if value != "" {
+			parts = append(parts, fmt.Sprintf("%s=%s", name, value))
+		}
+	}
+
+	add("partition", ix.GetPartition())
+	add("archive", ix.GetArchive())
+	add("rollup", ix.GetRollup())
+	add("grace", ix.GetGrace())
+	add("recent", ix.GetRecent())
+
+	if ix.GetShards() != 0 {
+		add("shards", strconv.Itoa(int(ix.GetShards())))
+	}
+
+	add("archive_vectors", ix.GetArchiveVectors())
+	add("retention", ix.GetRetention())
+
+	if len(parts) == 0 {
+		return "defaults"
+	}
+
+	return strings.Join(parts, " ")
 }
 
 // deliveryFieldsToRPC converts the configured delivery fields into the

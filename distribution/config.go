@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/ttab/distconf"
 	"github.com/ttab/eleconf"
@@ -110,6 +113,79 @@ type DocumentConfig struct {
 	// runs at the head of the log, and the one thing that runs rules over
 	// history resolves the boundary itself.
 	DeliveryFields []DeliveryFieldConfig `hcl:"delivery_field,block"`
+
+	// Index tunes how the type's search indexes are partitioned, tiered
+	// and kept. Optional, and so is everything in it: a setting left out
+	// takes the service default, which suits editorial content. See
+	// IndexConfig.
+	Index *IndexConfig `hcl:"index,block"`
+}
+
+// Index partition granularities, the values of IndexConfig.Partition.
+const (
+	PartitionMonth   = "month"
+	PartitionQuarter = "quarter"
+	PartitionYear    = "year"
+)
+
+// Index archive modes, the values of IndexConfig.Archive.
+const (
+	ArchiveSnapshot = "snapshot"
+	ArchiveNone     = "none"
+)
+
+// Archived vector configurations, the values of IndexConfig.ArchiveVectors.
+const (
+	ArchiveVectorsInline = "inline"
+	ArchiveVectorsOnDisk = "on_disk"
+)
+
+// The keywords the unbounded calendar settings take.
+const (
+	// RetentionForever keeps the type's index material for ever.
+	RetentionForever = "forever"
+	// RollupNever keeps a type's archived partitions as they are.
+	RollupNever = "never"
+)
+
+// IndexConfig is the optional index block of a document type. Every setting
+// is optional, and one left out takes the service default: yearly
+// partitions, a grace of one partition, a 90-day recent window capped at the
+// grace, archived as snapshots, rolled up a year after the year ends, one
+// hot shard, vectors archived inline, and kept for ever.
+//
+// Calendar lengths are a whole number and a unit, "d", "m" or "y" - "14d",
+// "18m", "2y" - and count calendar days, months and years.
+//
+// Only the value grammar is checked here. Whether the settings agree with
+// each other and with the type's anchor is the service's call, made when
+// the generation is registered, so that a direct RPC caller gets the same
+// answer.
+//
+// Partition is the layout and is fixed for the life of an index
+// generation: changing it is reported when the generation is applied, and
+// takes a new index generation to apply. The rest is policy and takes
+// effect on activation.
+type IndexConfig struct {
+	// Partition is the period one index covers: "month", "quarter" or
+	// "year".
+	Partition string `hcl:"partition,optional"`
+	// Archive is "snapshot" to archive closed partitions to the warm
+	// tier, or "none" to keep them local and writable.
+	Archive string `hcl:"archive,optional"`
+	// Rollup is how long after a year ends its archived sub-year
+	// partitions are rolled up into one, or "never".
+	Rollup string `hcl:"rollup,optional"`
+	// Grace is how long a partition stays local after it ends.
+	Grace string `hcl:"grace,optional"`
+	// Recent is the window tier=recent searches cover, at most Grace.
+	Recent string `hcl:"recent,optional"`
+	// Shards is the primary shard count of hot indexes.
+	Shards int32 `hcl:"shards,optional"`
+	// ArchiveVectors is "inline" or "on_disk".
+	ArchiveVectors string `hcl:"archive_vectors,optional"`
+	// Retention is "forever" or a calendar length.
+	Retention string `hcl:"retention,optional"`
 }
 
 // FacetConfig extracts one facet's values from a document. The label is
@@ -375,6 +451,76 @@ func validateDocuments(docs []DocumentConfig) error {
 		if err != nil {
 			return err
 		}
+
+		err = validateIndex(doc)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// calendarLength is the calendar length grammar of the index block.
+var calendarLength = regexp.MustCompile(`^[0-9]+[dmy]$`)
+
+// validateIndex checks the value grammar of a type's index block: that each
+// enumerated setting is one of its values and each calendar length parses.
+// How the settings combine, and whether they apply to the type's anchor,
+// is left to the service, which refuses a generation that gets it wrong.
+func validateIndex(doc DocumentConfig) error {
+	ix := doc.Index
+	if ix == nil {
+		return nil
+	}
+
+	oneOf := func(setting, value string, allowed ...string) error {
+		if value == "" || slices.Contains(allowed, value) {
+			return nil
+		}
+
+		return fmt.Errorf(
+			"document %q: index %s: unknown value %q, expected one of %s",
+			doc.Type, setting, value, strings.Join(allowed, ", "))
+	}
+
+	length := func(setting, value string, keyword string) error {
+		if value == "" || (keyword != "" && value == keyword) ||
+			calendarLength.MatchString(value) {
+			return nil
+		}
+
+		expected := "a calendar length such as \"90d\", \"18m\" or \"2y\""
+		if keyword != "" {
+			expected += fmt.Sprintf(", or %q", keyword)
+		}
+
+		return fmt.Errorf("document %q: index %s: %q is not %s",
+			doc.Type, setting, value, expected)
+	}
+
+	checks := []error{
+		oneOf("partition", ix.Partition,
+			PartitionMonth, PartitionQuarter, PartitionYear),
+		oneOf("archive", ix.Archive, ArchiveSnapshot, ArchiveNone),
+		oneOf("archive_vectors", ix.ArchiveVectors,
+			ArchiveVectorsInline, ArchiveVectorsOnDisk),
+		length("rollup", ix.Rollup, RollupNever),
+		length("grace", ix.Grace, ""),
+		length("recent", ix.Recent, ""),
+		length("retention", ix.Retention, RetentionForever),
+	}
+
+	for _, err := range checks {
+		if err != nil {
+			return err
+		}
+	}
+
+	if ix.Shards < 0 {
+		return fmt.Errorf(
+			"document %q: index shards: %d is not a shard count",
+			doc.Type, ix.Shards)
 	}
 
 	return nil

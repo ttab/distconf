@@ -9,11 +9,12 @@ require (
 	github.com/hashicorp/hcl/v2 v2.24.0
 	github.com/ttab/clitools v1.0.4-0.20260427190724-91a2ef290e9f
 	github.com/ttab/eleconf v1.1.1
-	github.com/ttab/elephant-public-api v0.2.0
+	github.com/ttab/elephant-public-api v0.3.0
 	github.com/ttab/elephantine v0.27.2
 	github.com/ttab/revisor v1.0.0
 	github.com/urfave/cli/v3 v3.10.1
 	golang.org/x/oauth2 v0.36.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -86,6 +87,5 @@ require (
 	golang.org/x/text v0.40.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
