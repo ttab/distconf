@@ -28,6 +28,7 @@ const (
 	flagYes      = "yes"
 	flagJSON     = "json"
 	argUsageName = "<name>"
+	cmdList      = "list"
 )
 
 var version = "dev"
@@ -115,6 +116,7 @@ func main() {
 			syncCommand(authFlags),
 			generationCommand(authFlags),
 			entitlementCommand(authFlags),
+			ingestSourceCommand(authFlags),
 		},
 	}
 

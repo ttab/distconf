@@ -438,10 +438,18 @@ such a directory.
   `--json` prints the outcome as JSON on the last line, with the uncovered
   gates under `reindex_needed`.
 
-* **`distconf distribution sync start|stop|status`** — resumes, pauses, or
-  inspects the distribution service's sync worker. `status` prints the
-  desired state, the state the worker reports, its position in the repository
-  eventlog, and whether it has caught up.
+* **`distconf distribution sync start|stop|status [--source <name>]`** —
+  resumes, pauses, or inspects the sync worker of one of the repositories the
+  distribution service follows; without `--source`, the primary's. `status`
+  prints the source reported on, the desired state, the state the worker
+  reports, its position in that repository's eventlog, and whether it has
+  caught up.
+
+* **`distconf distribution sync sources list`** — lists the sync sources the
+  deployment's process configuration declares, the primary first, each with
+  its handover status (the status name that hands a document's ownership over
+  to the primary), its worker's desired and current state, its position and
+  whether it has caught up. Takes `--json`.
 
 * **`distconf distribution generation list|create|wait|activate|delete`** —
   manages the distribution service's *index* generations: one complete set of
@@ -481,6 +489,27 @@ such a directory.
   before the gate that needs them. `grant` says so when it happens, and
   `list` shows it in the `DEFINED` column — a misspelled name looks exactly
   like it.
+
+* **`distconf distribution ingest-source register|suspend|resume|list|add-writer|remove-writer`**
+  — manages the sources producers write content as through the distribution
+  ingest API. Like grants, sources and their writers are written straight to
+  the service and in effect immediately; they are not part of `apply`.
+
+  `register <source>` registers a source. Its name is carried by every event
+  the source writes, permanently, so it names the pipeline rather than the
+  client writing it; a name a sync source or an import already uses is
+  refused. Registering is idempotent. `suspend <source>` refuses the source's
+  writes from the next call until `resume <source>`; producers back off and
+  retry, so nothing is lost, and `suspend` asks first unless given `--yes`.
+
+  `add-writer <source> <client>` lets a client write as the source, and
+  `remove-writer <source> <client>` unbinds it, from its next call rather than
+  when its token expires; `remove-writer` asks first unless given `--yes`. The
+  client is given as its client id, sent as `core://application/<client id>`,
+  or as that subject in full; any other subject is refused, as the service
+  would. A writer also needs the `dist_ingest` scope from the identity
+  provider. `list` prints each source with its writers, one row per writer.
+  Every subcommand takes `--json`.
 
 * **`distconf version`** — prints the binary version.
 

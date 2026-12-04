@@ -62,7 +62,7 @@ func entitlementCommand(authFlags []cli.Flag) *cli.Command {
 				Action: revokeEntitlementAction,
 			},
 			{
-				Name:        "list",
+				Name:        cmdList,
 				Description: "List the entitlement grants",
 				Flags: append([]cli.Flag{
 					&cli.StringFlag{

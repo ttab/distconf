@@ -34,7 +34,7 @@ func generationCommand(authFlags []cli.Flag) *cli.Command {
 		Description: "Manage index generations",
 		Commands: []*cli.Command{
 			{
-				Name:        "list",
+				Name:        cmdList,
 				Description: "List index generations and how far each has caught up",
 				Flags: append([]cli.Flag{
 					&cli.BoolFlag{
