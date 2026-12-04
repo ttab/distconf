@@ -446,10 +446,28 @@ func renditionConfigToRPC(rc RenditionsConfig) *distributionv1.RenditionConfigur
 			LinkRel:    linkRel,
 			LinkTypes:  src.LinkTypes,
 			UriPattern: src.URIPattern,
+			Owners:     canonicalOwners(src.Owners),
 		}
 	}
 
 	return &entry
+}
+
+// canonicalOwners puts a rendition source's owners in a canonical order.
+// They are a set, so reordering them in the HCL is not a change; without
+// this it would print a diff and register a new generation, and the
+// server would go on storing whatever order it was last sent. Nil for no
+// owners, which is how an unrestricted source reads back.
+func canonicalOwners(owners []string) []string {
+	if len(owners) == 0 {
+		return nil
+	}
+
+	sorted := slices.Clone(owners)
+
+	slices.Sort(sorted)
+
+	return slices.Compact(sorted)
 }
 
 // renditionKindSpec is the canonical JSON shape used to compare and
@@ -467,6 +485,7 @@ type renditionSourceSpec struct {
 	LinkRel    string   `json:"link_rel,omitempty"`
 	LinkTypes  []string `json:"link_types,omitempty"`
 	URIPattern string   `json:"uri_pattern"`
+	Owners     []string `json:"owners,omitempty"`
 }
 
 func renditionSpecJSON(rc *distributionv1.RenditionConfiguration) (string, error) {
@@ -489,6 +508,10 @@ func renditionSpecJSON(rc *distributionv1.RenditionConfiguration) (string, error
 			LinkRel:    src.LinkRel,
 			LinkTypes:  src.LinkTypes,
 			URIPattern: src.UriPattern,
+			// Canonicalised here as well, so that an active
+			// generation registered with the owners in another
+			// order compares equal rather than reading as a change.
+			Owners: canonicalOwners(src.Owners),
 		}
 	}
 

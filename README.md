@@ -249,6 +249,32 @@ schema_set "public" {
   }
   ```
 
+  A source's optional `owners` restricts it to documents owned by one of the
+  named sync or ingest sources, which is how one generation resolves the same
+  link against a different asset namespace per owner. The owner is read at
+  delivery, so a document whose ownership is handed over switches namespace
+  with it, and a document with no recorded owner is owned by the primary sync
+  source. Leaving `owners` out matches every document. The names are not
+  checked against the deployment: a source naming an owner that does not
+  exist yet matches nothing until it does. They are a set, so their order is
+  not a change, while an empty or repeated name is refused.
+
+  ```hcl
+  renditions "image" {
+    source "repo" {
+      namespace   = "repo"
+      uri_pattern = "^core://image/([0-9a-f-]+)$"
+      owners      = ["primary"]
+    }
+
+    source "erepo" {
+      namespace   = "erepo"
+      uri_pattern = "^core://image/([0-9a-f-]+)$"
+      owners      = ["emergency-ecms"]
+    }
+  }
+  ```
+
 * **`html_rendering`** configures the delivery-time HTML rendering of
   documents: `image_variant` is the rendition variant the fragment's images
   link to (default `preview`), and `document_types` is the list of types
