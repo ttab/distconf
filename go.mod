@@ -7,11 +7,11 @@ require (
 	github.com/akedrou/textdiff v0.1.0
 	github.com/fatih/color v1.19.0
 	github.com/hashicorp/hcl/v2 v2.26.0
-	github.com/ttab/clitools v1.1.1
+	github.com/ttab/clitools v1.1.2
 	github.com/ttab/eleconf v1.2.0
 	github.com/ttab/elephant-public-api v0.5.1
-	github.com/ttab/elephantine v0.34.0
-	github.com/ttab/revisor v1.0.3
+	github.com/ttab/elephantine v0.34.1
+	github.com/ttab/revisor v1.0.4
 	github.com/urfave/cli/v3 v3.15.2
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/protobuf v1.36.12
@@ -75,8 +75,8 @@ require (
 	github.com/ryanuber/go-glob v1.0.0 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/skeema/knownhosts v1.3.3 // indirect
-	github.com/ttab/elephant-api v0.35.2 // indirect
-	github.com/ttab/newsdoc v1.1.0 // indirect
+	github.com/ttab/elephant-api v0.35.3 // indirect
+	github.com/ttab/newsdoc v1.1.1 // indirect
 	github.com/twitchtv/twirp v8.1.3+incompatible // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
 	github.com/zclconf/go-cty v1.20.1 // indirect
