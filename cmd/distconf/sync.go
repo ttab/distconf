@@ -98,14 +98,9 @@ func setSyncStateAction(desired string) cli.ActionFunc {
 
 		source := c.String(flagSource)
 
-		_, err = clients.Configuration.SetSyncState(ctx,
-			connect.NewRequest(&distributionv1.SetSyncStateRequest{
-				Desired: desired,
-				Source:  source,
-			}))
+		err = setSyncState(ctx, clients.Configuration, source, desired)
 		if err != nil {
-			return fmt.Errorf("set sync state of %s to %q: %w",
-				sourceLabel(source), desired, err)
+			return err
 		}
 
 		fmt.Fprintf(os.Stdout, "Sync worker of %s set to %q.\n",
@@ -113,6 +108,109 @@ func setSyncStateAction(desired string) cli.ActionFunc {
 
 		return nil
 	}
+}
+
+// setSyncState sets the desired state of a sync source's worker.
+//
+// A named source is confirmed against the server before and after the
+// write. A server that predates per-source sync control discards the
+// request's source field as unknown and acts on the primary, and
+// SetSyncStateResponse is empty, so the only way to tell is to ask
+// GetSyncStatus, whose response names the source it reports on: an old
+// server leaves that empty. Starting the primary by mistake during a
+// bootstrap is the event loss the service's bootstrap order warns about,
+// so the write is not sent until the server has shown it knows the source.
+// The check after the write catches the request landing on an older pod
+// than the one that answered the first check, as in a rolling deploy;
+// by then the primary may have been changed, which the error says.
+func setSyncState(
+	ctx context.Context, client syncControlClient, source, desired string,
+) error {
+	if source != "" {
+		_, err := confirmedSyncStatus(ctx, client, source)
+		if err != nil {
+			return fmt.Errorf("set sync state of %s to %q: %w",
+				sourceLabel(source), desired, err)
+		}
+	}
+
+	_, err := client.SetSyncState(ctx,
+		connect.NewRequest(&distributionv1.SetSyncStateRequest{
+			Desired: desired,
+			Source:  source,
+		}))
+	if err != nil {
+		return fmt.Errorf("set sync state of %s to %q: %w",
+			sourceLabel(source), desired, err)
+	}
+
+	if source == "" {
+		return nil
+	}
+
+	status, err := confirmedSyncStatus(ctx, client, source)
+	if err != nil {
+		return fmt.Errorf(
+			"confirm the sync state of %s after setting it to %q,"+
+				" which may have changed the primary's instead: %w",
+			sourceLabel(source), desired, err)
+	}
+
+	if status.Desired != desired {
+		return fmt.Errorf(
+			"set sync state of %s to %q: the server reports %q"+
+				" afterwards, so the request may have changed the"+
+				" primary's instead; check with \"sync sources list\"",
+			sourceLabel(source), desired, status.Desired)
+	}
+
+	return nil
+}
+
+// syncControlClient is the part of the configuration API the sync
+// commands use.
+type syncControlClient interface {
+	SetSyncState(
+		context.Context, *connect.Request[distributionv1.SetSyncStateRequest],
+	) (*connect.Response[distributionv1.SetSyncStateResponse], error)
+	GetSyncStatus(
+		context.Context, *connect.Request[distributionv1.GetSyncStatusRequest],
+	) (*connect.Response[distributionv1.GetSyncStatusResponse], error)
+}
+
+// confirmedSyncStatus gets the sync status of a source and checks that the
+// server reported on the source that was asked for. A named source
+// answered for another, or for none, is a server that does not know the
+// source field and reported on the primary.
+func confirmedSyncStatus(
+	ctx context.Context, client syncControlClient, source string,
+) (*distributionv1.GetSyncStatusResponse, error) {
+	res, err := client.GetSyncStatus(ctx,
+		connect.NewRequest(&distributionv1.GetSyncStatusRequest{
+			Source: source,
+		}))
+	if err != nil {
+		return nil, fmt.Errorf("get sync status of %s: %w",
+			sourceLabel(source), err)
+	}
+
+	status := res.Msg
+
+	if source != "" && status.Source != source {
+		if status.Source == "" {
+			return nil, fmt.Errorf(
+				"the server answered for an unnamed source rather"+
+					" than %q: it predates per-source sync control,"+
+					" and acts on the primary whatever source is named",
+				source)
+		}
+
+		return nil, fmt.Errorf(
+			"the server answered for the sync source %q rather than %q",
+			status.Source, source)
+	}
+
+	return status, nil
 }
 
 // syncStatusAction prints the desired and current sync worker state and
@@ -123,18 +221,11 @@ func syncStatusAction(ctx context.Context, c *cli.Command) error {
 		return fmt.Errorf("get API clients: %w", err)
 	}
 
-	source := c.String(flagSource)
-
-	statusRes, err := clients.Configuration.GetSyncStatus(ctx,
-		connect.NewRequest(&distributionv1.GetSyncStatusRequest{
-			Source: source,
-		}))
+	status, err := confirmedSyncStatus(ctx, clients.Configuration,
+		c.String(flagSource))
 	if err != nil {
-		return fmt.Errorf("get sync status of %s: %w",
-			sourceLabel(source), err)
+		return err
 	}
-
-	status := statusRes.Msg
 
 	fmt.Fprintf(os.Stdout, "Source:   %s\n", status.Source)
 	fmt.Fprintf(os.Stdout, "Desired:  %s\n", status.Desired)

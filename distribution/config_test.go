@@ -150,7 +150,7 @@ renditions "image" {
     namespace   = "repo"
     link_types  = ["core/image"]
     uri_pattern = "^core://image/([0-9a-f-]+)$"
-    owners      = ["primary"]
+    owners      = ["editorial-ecms"]
   }
 
   source "erepo" {
@@ -183,7 +183,7 @@ func TestReadConfigRenditionOwners(t *testing.T) {
 		t.Fatalf("got %d sources, want 3", len(sources))
 	}
 
-	if !slices.Equal(sources[0].Owners, []string{"primary"}) {
+	if !slices.Equal(sources[0].Owners, []string{"editorial-ecms"}) {
 		t.Errorf("got the owners %v of %q", sources[0].Owners, sources[0].Name)
 	}
 
@@ -204,7 +204,7 @@ func TestReadConfigRenditionOwnersRefused(t *testing.T) {
 		want   string
 	}{
 		"empty name": {
-			owners: `["primary", ""]`,
+			owners: `["editorial-ecms", ""]`,
 			want:   `source "repo": owners has an empty name`,
 		},
 		"blank name": {
@@ -212,8 +212,8 @@ func TestReadConfigRenditionOwnersRefused(t *testing.T) {
 			want:   `source "repo": owners has an empty name`,
 		},
 		"duplicate": {
-			owners: `["primary", "suomi", "primary"]`,
-			want:   `source "repo": owner "primary" listed more than once`,
+			owners: `["editorial-ecms", "suomi", "editorial-ecms"]`,
+			want:   `source "repo": owner "editorial-ecms" listed more than once`,
 		},
 	}
 

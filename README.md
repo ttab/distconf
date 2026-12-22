@@ -254,7 +254,9 @@ schema_set "public" {
   link against a different asset namespace per owner. The owner is read at
   delivery, so a document whose ownership is handed over switches namespace
   with it, and a document with no recorded owner is owned by the primary sync
-  source. Leaving `owners` out matches every document. The names are not
+  source, which is named `editorial-ecms` (`distconf distribution sync
+  sources` lists the sync sources by name). Leaving `owners` out matches
+  every document. The names are not
   checked against the deployment: a source naming an owner that does not
   exist yet matches nothing until it does. They are a set, so their order is
   not a change, while an empty or repeated name is refused.
@@ -264,7 +266,7 @@ schema_set "public" {
     source "repo" {
       namespace   = "repo"
       uri_pattern = "^core://image/([0-9a-f-]+)$"
-      owners      = ["primary"]
+      owners      = ["editorial-ecms"]
     }
 
     source "erepo" {
@@ -444,6 +446,14 @@ such a directory.
   prints the source reported on, the desired state, the state the worker
   reports, its position in that repository's eventlog, and whether it has
   caught up.
+
+  A named source is checked against the server, since a server that predates
+  per-source sync control ignores `--source` and acts on the primary. Each
+  command first asks for the source's status and refuses when the answer is
+  not about that source, before `start` or `stop` sends anything; `start`
+  and `stop` then read the status again and report an error if the desired
+  state did not change, which happens when the write reached an older pod
+  during a rolling deploy and may have changed the primary instead.
 
 * **`distconf distribution sync sources list`** — lists the sync sources the
   deployment's process configuration declares, the primary first, each with
