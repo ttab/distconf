@@ -83,6 +83,148 @@ func TestRenditionConfigToRPCUnknownKind(t *testing.T) {
 	}
 }
 
+// ownedRenditions is an image configuration with one source restricted to
+// two owners, in the order given.
+func ownedRenditions(owners ...string) RenditionsConfig {
+	return RenditionsConfig{
+		Kind: "image",
+		Sources: []RenditionSourceConfig{
+			{
+				Name:       "erepo",
+				Namespace:  "erepo",
+				LinkTypes:  []string{"core/image"},
+				URIPattern: "^core://image/([0-9a-f-]+)$",
+				Owners:     owners,
+			},
+		},
+	}
+}
+
+// The owners are a set: the payload carries them in a canonical order, and
+// a source that names none sends none, which is how an unrestricted source
+// reads back.
+func TestRenditionConfigToRPCOwners(t *testing.T) {
+	entry := renditionConfigToRPC(ownedRenditions("suomi", "emergency-ecms"))
+
+	got := entry.Sources[0].GetOwners()
+	if !slices.Equal(got, []string{"emergency-ecms", "suomi"}) {
+		t.Errorf("got the owners %v, want [emergency-ecms suomi]", got)
+	}
+
+	unrestricted := renditionConfigToRPC(ownedRenditions())
+
+	if unrestricted.Sources[0].Owners != nil {
+		t.Errorf("got the owners %v for an unrestricted source, want nil",
+			unrestricted.Sources[0].Owners)
+	}
+}
+
+// Adding, changing or dropping a source's owners changes which namespace a
+// document's links are minted in, so each is an update the plan shows; a
+// reordering is not, whether it is the HCL or the active generation that
+// holds them in another order.
+func TestPlanRenditionOwners(t *testing.T) {
+	plan := func(
+		t *testing.T, desired RenditionsConfig,
+		active *distributionv1.RenditionConfiguration,
+	) []string {
+		t.Helper()
+
+		_, changes, err := planRenditions(
+			&Config{Renditions: []RenditionsConfig{desired}},
+			map[string]*distributionv1.RenditionConfiguration{
+				"image": active,
+			},
+			map[string]bool{"core/image": true})
+		if err != nil {
+			t.Fatalf("plan renditions: %v", err)
+		}
+
+		return describeChanges(changes)
+	}
+
+	unrestricted := renditionConfigToRPC(ownedRenditions())
+
+	added := plan(t, ownedRenditions("emergency-ecms"), unrestricted)
+
+	if len(added) != 1 ||
+		!strings.HasPrefix(added[0], `~ update "image" rendition configuration:`) {
+		t.Fatalf("got the changes %v, want one update", added)
+	}
+
+	if !diffLine(added[0], "+", `"owners": [`) ||
+		!diffLine(added[0], "+", `"emergency-ecms"`) {
+		t.Errorf("the update does not show the owners:\n%s", added[0])
+	}
+
+	owned := renditionConfigToRPC(ownedRenditions("emergency-ecms"))
+
+	changed := plan(t, ownedRenditions("suomi"), owned)
+
+	if len(changed) != 1 ||
+		!diffLine(changed[0], "-", `"emergency-ecms"`) ||
+		!diffLine(changed[0], "+", `"suomi"`) {
+		t.Errorf("got the changes %v, want the owner swapped", changed)
+	}
+
+	dropped := plan(t, ownedRenditions(), owned)
+
+	if len(dropped) != 1 || !diffLine(dropped[0], "-", `"owners": [`) {
+		t.Errorf("got the changes %v, want the owners removed", dropped)
+	}
+
+	// The active generation was registered with the owners in another
+	// order, by an older distconf or by hand.
+	reversed := renditionConfigToRPC(ownedRenditions("emergency-ecms", "suomi"))
+	slices.Reverse(reversed.Sources[0].Owners)
+
+	if got := plan(t, ownedRenditions("suomi", "emergency-ecms"), reversed); len(got) != 0 {
+		t.Errorf("reordered owners report changes: %v", got)
+	}
+}
+
+// An apply followed by a plan reports nothing for owned rendition sources.
+func TestApplyThenPlanRenditionOwners(t *testing.T) {
+	ctx := context.Background()
+
+	conf := &Config{
+		Renditions: []RenditionsConfig{
+			ownedRenditions("suomi", "emergency-ecms"),
+		},
+	}
+
+	stub := stubConfiguration{}
+	clients := StaticClients{Configuration: &stub}
+
+	plan, err := BuildPlan(ctx, &clients, conf, nil, "first")
+	if err != nil {
+		t.Fatalf("build the first plan: %v", err)
+	}
+
+	_, err = plan.Execute(ctx, &clients)
+	if err != nil {
+		t.Fatalf("execute the plan: %v", err)
+	}
+
+	sent := stub.registered.GetRenditions()
+
+	if len(sent) != 1 || !slices.Equal(
+		sent[0].GetSources()[0].GetOwners(),
+		[]string{"emergency-ecms", "suomi"}) {
+		t.Fatalf("the registration carried the renditions %v", sent)
+	}
+
+	next, err := BuildPlan(ctx, &clients, conf, nil, "second")
+	if err != nil {
+		t.Fatalf("build the second plan: %v", err)
+	}
+
+	if next.HasChanges() {
+		t.Errorf("the plan after the apply reports %d changes: %v",
+			len(next.Changes), describeChanges(next.Changes))
+	}
+}
+
 // A delivery field name is one field per type, so the declarations are a
 // set and their order in the HCL is not information. If the conversion did
 // not put them in a canonical order, reordering two blocks would print a

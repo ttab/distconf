@@ -249,6 +249,34 @@ schema_set "public" {
   }
   ```
 
+  A source's optional `owners` restricts it to documents owned by one of the
+  named sync or ingest sources, which is how one generation resolves the same
+  link against a different asset namespace per owner. The owner is read at
+  delivery, so a document whose ownership is handed over switches namespace
+  with it, and a document with no recorded owner is owned by the primary sync
+  source, which is named `editorial-ecms` (`distconf distribution sync
+  sources` lists the sync sources by name). Leaving `owners` out matches
+  every document. The names are not
+  checked against the deployment: a source naming an owner that does not
+  exist yet matches nothing until it does. They are a set, so their order is
+  not a change, while an empty or repeated name is refused.
+
+  ```hcl
+  renditions "image" {
+    source "repo" {
+      namespace   = "repo"
+      uri_pattern = "^core://image/([0-9a-f-]+)$"
+      owners      = ["editorial-ecms"]
+    }
+
+    source "erepo" {
+      namespace   = "erepo"
+      uri_pattern = "^core://image/([0-9a-f-]+)$"
+      owners      = ["emergency-ecms"]
+    }
+  }
+  ```
+
 * **`html_rendering`** configures the delivery-time HTML rendering of
   documents: `image_variant` is the rendition variant the fragment's images
   link to (default `preview`), and `document_types` is the list of types
@@ -412,10 +440,26 @@ such a directory.
   `--json` prints the outcome as JSON on the last line, with the uncovered
   gates under `reindex_needed`.
 
-* **`distconf distribution sync start|stop|status`** — resumes, pauses, or
-  inspects the distribution service's sync worker. `status` prints the
-  desired state, the state the worker reports, its position in the repository
-  eventlog, and whether it has caught up.
+* **`distconf distribution sync start|stop|status [--source <name>]`** —
+  resumes, pauses, or inspects the sync worker of one of the repositories the
+  distribution service follows; without `--source`, the primary's. `status`
+  prints the source reported on, the desired state, the state the worker
+  reports, its position in that repository's eventlog, and whether it has
+  caught up.
+
+  A named source is checked against the server, since a server that predates
+  per-source sync control ignores `--source` and acts on the primary. Each
+  command first asks for the source's status and refuses when the answer is
+  not about that source, before `start` or `stop` sends anything; `start`
+  and `stop` then read the status again and report an error if the desired
+  state did not change, which happens when the write reached an older pod
+  during a rolling deploy and may have changed the primary instead.
+
+* **`distconf distribution sync sources list`** — lists the sync sources the
+  deployment's process configuration declares, the primary first, each with
+  its handover status (the status name that hands a document's ownership over
+  to the primary), its worker's desired and current state, its position and
+  whether it has caught up. Takes `--json`.
 
 * **`distconf distribution generation list|create|wait|activate|delete`** —
   manages the distribution service's *index* generations: one complete set of
@@ -455,6 +499,27 @@ such a directory.
   before the gate that needs them. `grant` says so when it happens, and
   `list` shows it in the `DEFINED` column — a misspelled name looks exactly
   like it.
+
+* **`distconf distribution ingest-source register|suspend|resume|list|add-writer|remove-writer`**
+  — manages the sources producers write content as through the distribution
+  ingest API. Like grants, sources and their writers are written straight to
+  the service and in effect immediately; they are not part of `apply`.
+
+  `register <source>` registers a source. Its name is carried by every event
+  the source writes, permanently, so it names the pipeline rather than the
+  client writing it; a name a sync source or an import already uses is
+  refused. Registering is idempotent. `suspend <source>` refuses the source's
+  writes from the next call until `resume <source>`; producers back off and
+  retry, so nothing is lost, and `suspend` asks first unless given `--yes`.
+
+  `add-writer <source> <client>` lets a client write as the source, and
+  `remove-writer <source> <client>` unbinds it, from its next call rather than
+  when its token expires; `remove-writer` asks first unless given `--yes`. The
+  client is given as its client id, sent as `core://application/<client id>`,
+  or as that subject in full; any other subject is refused, as the service
+  would. A writer also needs the `dist_ingest` scope from the identity
+  provider. `list` prints each source with its writers, one row per writer.
+  Every subcommand takes `--json`.
 
 * **`distconf version`** — prints the binary version.
 

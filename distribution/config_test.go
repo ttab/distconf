@@ -144,6 +144,106 @@ func TestReadConfigRenditionsDuplicateKind(t *testing.T) {
 	}
 }
 
+const ownedRenditionsHCL = `
+renditions "image" {
+  source "repo" {
+    namespace   = "repo"
+    link_types  = ["core/image"]
+    uri_pattern = "^core://image/([0-9a-f-]+)$"
+    owners      = ["editorial-ecms"]
+  }
+
+  source "erepo" {
+    namespace   = "erepo"
+    link_types  = ["core/image"]
+    uri_pattern = "^core://image/([0-9a-f-]+)$"
+    owners      = ["emergency-ecms", "suomi"]
+  }
+
+  source "any" {
+    namespace   = "repo"
+    uri_pattern = "^repo://([A-Za-z0-9._-]+)$"
+  }
+}
+`
+
+func TestReadConfigRenditionOwners(t *testing.T) {
+	dir := writeConfigDir(t, map[string]string{
+		"renditions.hcl": ownedRenditionsHCL,
+	})
+
+	conf, err := distribution.ReadConfigFromDirectory(dir)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+
+	sources := conf.Renditions[0].Sources
+
+	if len(sources) != 3 {
+		t.Fatalf("got %d sources, want 3", len(sources))
+	}
+
+	if !slices.Equal(sources[0].Owners, []string{"editorial-ecms"}) {
+		t.Errorf("got the owners %v of %q", sources[0].Owners, sources[0].Name)
+	}
+
+	if !slices.Equal(sources[1].Owners, []string{"emergency-ecms", "suomi"}) {
+		t.Errorf("got the owners %v of %q", sources[1].Owners, sources[1].Name)
+	}
+
+	// Leaving owners out is the unrestricted source it always was.
+	if sources[2].Owners != nil {
+		t.Errorf("got the owners %v of %q, want none",
+			sources[2].Owners, sources[2].Name)
+	}
+}
+
+func TestReadConfigRenditionOwnersRefused(t *testing.T) {
+	cases := map[string]struct {
+		owners string
+		want   string
+	}{
+		"empty name": {
+			owners: `["editorial-ecms", ""]`,
+			want:   `source "repo": owners has an empty name`,
+		},
+		"blank name": {
+			owners: `[" "]`,
+			want:   `source "repo": owners has an empty name`,
+		},
+		"duplicate": {
+			owners: `["editorial-ecms", "suomi", "editorial-ecms"]`,
+			want:   `source "repo": owner "editorial-ecms" listed more than once`,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := writeConfigDir(t, map[string]string{
+				"renditions.hcl": `
+renditions "image" {
+  source "repo" {
+    namespace   = "repo"
+    uri_pattern = "^core://image/([0-9a-f-]+)$"
+    owners      = ` + tc.owners + `
+  }
+}
+`,
+			})
+
+			_, err := distribution.ReadConfigFromDirectory(dir)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got the error %q, want it to contain %q",
+					err, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadConfigMissingConfigurationBlock(t *testing.T) {
 	dir := writeConfigDir(t, map[string]string{
 		"main.hcl":       "",

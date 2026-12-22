@@ -280,6 +280,12 @@ type RenditionSourceConfig struct {
 	LinkRel    string   `hcl:"link_rel,optional"`
 	LinkTypes  []string `hcl:"link_types,optional"`
 	URIPattern string   `hcl:"uri_pattern"`
+	// Owners restricts the source to documents owned by one of the named
+	// sync or ingest sources. Empty matches a document whatever its
+	// owner, and a document with no recorded owner is owned by the
+	// primary sync source. The owners are a set: their order carries no
+	// meaning, unlike the order of the sources.
+	Owners []string `hcl:"owners,optional"`
 }
 
 // ReadOption configures ReadConfigFromDirectory.
@@ -352,17 +358,9 @@ func ReadConfigFromDirectory(path string, opts ...ReadOption) (*Config, error) {
 		return nil, err
 	}
 
-	// HCL only rejects duplicate labels within one file, so kinds
-	// declared in two files have to be caught after the merge.
-	seenKinds := make(map[string]bool, len(tutti.Renditions))
-
-	for _, r := range tutti.Renditions {
-		if seenKinds[r.Kind] {
-			return nil, fmt.Errorf(
-				"renditions %q declared more than once", r.Kind)
-		}
-
-		seenKinds[r.Kind] = true
+	err = validateRenditions(tutti.Renditions)
+	if err != nil {
+		return nil, err
 	}
 
 	err = resolveHTMLRendering(&tutti)
@@ -396,6 +394,47 @@ func ReadConfigFromDirectory(path string, opts ...ReadOption) (*Config, error) {
 	}
 
 	return &tutti, nil
+}
+
+// validateRenditions checks what can be checked of the renditions blocks
+// without the API: that no kind is declared twice, and that a source's
+// owners name each source once and none of them empty. The owner names
+// themselves are not checked: the service accepts a name no source of the
+// deployment carries yet, and the source matches nothing until one does.
+func validateRenditions(renditions []RenditionsConfig) error {
+	// HCL only rejects duplicate labels within one file, so kinds
+	// declared in two files have to be caught after the merge.
+	seenKinds := make(map[string]bool, len(renditions))
+
+	for _, r := range renditions {
+		if seenKinds[r.Kind] {
+			return fmt.Errorf(
+				"renditions %q declared more than once", r.Kind)
+		}
+
+		seenKinds[r.Kind] = true
+
+		for _, src := range r.Sources {
+			seenOwners := make(map[string]bool, len(src.Owners))
+
+			for _, owner := range src.Owners {
+				switch {
+				case strings.TrimSpace(owner) == "":
+					return fmt.Errorf(
+						"renditions %q source %q: owners has an empty name",
+						r.Kind, src.Name)
+				case seenOwners[owner]:
+					return fmt.Errorf(
+						"renditions %q source %q: owner %q listed more than once",
+						r.Kind, src.Name, owner)
+				}
+
+				seenOwners[owner] = true
+			}
+		}
+	}
+
+	return nil
 }
 
 // validateDocuments checks the parts of a document block that can be
